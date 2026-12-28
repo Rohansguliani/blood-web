@@ -229,7 +229,7 @@ async function openPage(send, path) {
     throw new Error(`timed out waiting for ${what}`);
   };
   await until(`location.href !== "about:blank" && document.body !== null`, path);
-  return { run, evaluate, mouse, click, until, close: () => send("Target.closeTarget", { targetId }) };
+  return { run, evaluate, mouse, click, until, cdp, close: () => send("Target.closeTarget", { targetId }) };
 }
 
 function eq(got, want, what) {
@@ -372,6 +372,41 @@ const tests = [
     }, how);
     eq(r, { clicks: [7], label: "two", gone: true }, how);
   }]),
+  ["a value written during a composition waits until it ends", "/blank", async (p) => {
+    await p.run(async ({ h, dom }) => {
+      const { EL, APPEND, frame } = h;
+      const host = dom.createHost(document.body.appendChild(h.div()), () => {});
+      host.apply(frame([[EL, 1, "input"], [APPEND, 0, 1]]));
+      window.field = host.nodes.get(1);
+      window.write = (v) => { host.apply(frame([[15, 1, "value", v]])); return field.value; };
+      field.focus();
+    });
+    const compose = (text) => p.cdp("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+    const settled = () => p.evaluate(`new Promise((r) => setTimeout(() => r(field.value), 20))`);
+    await compose("に");
+    eq(await p.evaluate(`write("held")`), "に", "a write in the middle");
+    await compose("にほ");
+    await p.cdp("Input.insertText", { text: "日本" });
+    eq(await settled(), "held", "the write after the end");
+    await p.evaluate(`write("")`);
+    await compose("に");
+    // The app first rejects the text and then takes it, so nothing is left to write.
+    eq(await p.evaluate(`[write("x"), write("に")]`), ["に", "に"], "a write taken back");
+    await p.cdp("Input.insertText", { text: "日本" });
+    eq(await settled(), "日本", "what was composed stays");
+    eq(await p.evaluate(`write("later")`), "later", "a write without a composition");
+    // Without a compositionend: the focus goes, or the field is taken out and put back.
+    const begin = `field.focus(); field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))`;
+    eq(await p.evaluate(`${begin}; write("blurred")`), "later", "a write that waits for an end");
+    await p.evaluate(`field.blur()`);
+    eq(await settled(), "blurred", "the write after the focus went");
+    eq(await p.evaluate(`${begin}; { const at = field.parentNode; field.remove(); at.append(field); } write("back")`), "back", "a field put back");
+    eq(await p.evaluate(`field.focus(); write("again")`), "again", "a field put back and focused");
+    await p.evaluate(`${begin}; write("typed on")`);
+    await p.cdp("Input.insertText", { text: "a" });
+    eq(await settled(), "typed on", "the write after typing went on without an end");
+  }],
+
   ["text that grows keeps the reader's selection", "/blank", async (p) => {
     const r = await p.run(async ({ h, dom }) => {
       const { EL, TEXT, SET_TEXT, APPEND, frame } = h;

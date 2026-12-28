@@ -141,6 +141,50 @@ function eventPayload(kind, ev, el) {
   return "";
 }
 
+// ── Text being composed with an input method ─────────────────────────────────
+
+// Writing `value` in the middle of a composition breaks it, so such a write waits until the composition ends.
+let composing = null; // WeakRef of the control, of which only the focused one can compose
+const afterComposing = new WeakMap(); // control -> last value written meanwhile
+const composeDocs = new WeakSet();
+
+function isComposing(n) {
+  return composing?.deref() === n && n.getRootNode().activeElement === n;
+}
+
+function watchComposing(doc) {
+  if (!doc?.addEventListener || composeDocs.has(doc)) return;
+  composeDocs.add(doc);
+  const begin = (ev) => { composing = new WeakRef(ev.target); };
+  const end = (ev) => {
+    const t = ev.target;
+    if (composing?.deref() === t) composing = null;
+    if (!afterComposing.has(t)) return;
+    // Some browsers send the final input event after this one, and the app may accept it.
+    setTimeout(() => {
+      if (isComposing(t) || !afterComposing.has(t)) return;
+      const v = afterComposing.get(t);
+      afterComposing.delete(t);
+      if (t.isConnected && t.value !== v) t.value = v;
+    }, 0);
+  };
+  doc.addEventListener("compositionstart", begin, true);
+  // Its next input also shows a composition that began before this script ran, or one that ended unsaid.
+  doc.addEventListener("input", (ev) => (ev.isComposing ? begin : end)(ev), true);
+  doc.addEventListener("compositionend", end, true);
+  // A control that loses or gets the focus composes nothing yet, even if no end was said.
+  doc.addEventListener("focusout", end, true);
+  doc.addEventListener("focusin", end, true);
+}
+
+function setProp(n, k, v) {
+  if (k === "value") {
+    if (n.value !== v && isComposing(n)) { afterComposing.set(n, v); return; }
+    afterComposing.delete(n);
+  }
+  if (n[k] !== v) n[k] = v;
+}
+
 export function createHost(root, onEvent, doc = root.ownerDocument, onCmd, onNotify) {
   const nodes = new Map([[0, root]]);
   const attached = new Map(); // kind -> root listener
@@ -148,6 +192,7 @@ export function createHost(root, onEvent, doc = root.ownerDocument, onCmd, onNot
   const activeHooks = new Map(); // el -> { name, hook, ctx, mounted, dead }
   let adoptMap = null;
   let adoptFallback = false;
+  watchComposing(doc);
 
   function destroyHook(el) {
     const rec = activeHooks.get(el);
@@ -488,7 +533,7 @@ export function createHost(root, onEvent, doc = root.ownerDocument, onCmd, onNot
         }
         case 11: { // SET_PROP_BOOL
           const n = nodes.get(u()), k = str(u(), u()), v = bytes[p++] !== 0;
-          if (n) { if (n[k] !== v) n[k] = v; markDirty(n); }
+          if (n) { setProp(n, k, v); markDirty(n); }
           break;
         }
         case 12: { // CLEAR_ROOT
@@ -520,8 +565,8 @@ export function createHost(root, onEvent, doc = root.ownerDocument, onCmd, onNot
               if (decodedAll !== null && v.length >= 13 && strLen > 1024 && !(k === "value" && /^(INPUT|TEXTAREA|SELECT|OPTION)$/i.test(n.tagName || ""))) {
                 v = td.decode(te.encode(v));
               }
-              n[k] = v;
             }
+            setProp(n, k, v);
             markDirty(n);
           }
           break;
