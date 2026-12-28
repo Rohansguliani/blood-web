@@ -356,6 +356,23 @@ const tests = [
     eq(await p.evaluate(`log`), ["1:0,0", "0:1,0", "1:0,0"], "replay order");
   }],
 
+  ...["REMOVE", "CLEAR_CHILDREN"].map((how) => [`taking out a nested island with ${how} leaves the rest of the parent alive`, "/blank", async (p) => {
+    const r = await p.run(async ({ h, dom }, how) => {
+      const { EL, TEXT, SET_TEXT, APPEND, REMOVE, bind, frame } = h;
+      const clicks = [];
+      const outer = dom.createHost(document.body.appendChild(h.div()), (slot) => clicks.push(slot));
+      outer.apply(frame([[EL, 1, "button"], [TEXT, 2, "one"], [APPEND, 1, 2], bind(1, 1, 7), [APPEND, 0, 1], [EL, 3, "div"], [EL, 4, "div"], [APPEND, 3, 4], [APPEND, 0, 3]]));
+      const button = outer.nodes.get(1);
+      // Every island numbers its nodes from 1, so these ids are also the button's and its label's.
+      const inner = dom.createHost(outer.nodes.get(4), () => {});
+      inner.apply(frame([[EL, 1, "p"], [TEXT, 2, "inner"], [APPEND, 1, 2], [APPEND, 0, 1]]));
+      outer.apply(frame([how === "REMOVE" ? [REMOVE, 4] : [30, 3], [SET_TEXT, 2, "two"]]));
+      button.click();
+      return { clicks, label: button.textContent, gone: !outer.nodes.has(4) };
+    }, how);
+    eq(r, { clicks: [7], label: "two", gone: true }, how);
+  }]),
+
   ["islands added later boot, and removed ones stop their loops and free their handles", "/blank", async (p) => {
     const r = await p.run(async ({ h }) => {
       const { EL, TEXT, SET_TEXT, APPEND, CLEAR, cmd } = h;

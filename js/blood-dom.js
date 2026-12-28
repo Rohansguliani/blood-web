@@ -280,7 +280,8 @@ export function createHost(root, onEvent, doc = root.ownerDocument, onCmd, onNot
       return;
     }
     if (activeHooks.size > 0) destroyHook(n);
-    if (n.__bid !== undefined) nodes.delete(n.__bid);
+    // Ids repeat in a nested island, so only forget the node that is really going.
+    if (nodes.get(n.__bid) === n) nodes.delete(n.__bid);
     if (n.firstChild !== undefined) {
       for (let c = n.firstChild; c; c = c.nextSibling) dropSubtree(c);
     } else {
