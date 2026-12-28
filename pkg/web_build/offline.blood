@@ -1,0 +1,44 @@
+/// The offline script of a `Site`: `js/blood-offline.min.js` plus the list of what this build consists of.
+namespace web_build
+
+/// Name of the emitted file. It sits at the site's root, because a service worker only controls pages below it.
+priv const OFFLINE_FILE: str = "blood-offline.js"
+
+/// Appends the build's inventory to `script`. The id changes with any page or asset. Pages left out of the
+/// sitemap, such as `404.html`, are not stored. Routes and asset names were validated by `Site.build`.
+priv fn offline_script(s: Site, script: str) -> str {
+    let pages = std.bytes.Bytes.new()
+    let content = std.bytes.Bytes.new()
+    content.push_str(script)
+    for i in 0..s.pages.len() {
+        let p = s.pages[i]
+        if !p.doc.in_sitemap { continue }
+        push_quoted(mut pages, s.url(offline_route(p.route)))
+        content.push_str(p.doc.render())
+    }
+    let assets = std.bytes.Bytes.new()
+    for i in 0..s.assets.len() {
+        let url = s.url("/${s.assets[i].out_rel}")
+        push_quoted(mut assets, url)
+        content.push_str(url)
+    }
+    let id = web.content_hash(content.view_of())
+    let page_list = std.text.from_utf8_lossy(pages.view_of())
+    let asset_list = std.text.from_utf8_lossy(assets.view_of())
+    "$script\n__bw_offline({id:\"$id\",pages:[$page_list],assets:[$asset_list]});\n"
+}
+
+/// The address that serves a page without a redirect: `/docs` is written to `docs/index.html`.
+priv fn offline_route(route: str) -> str {
+    let file = route_to_file(route)
+    if file == "index.html" { return "/" }
+    if file.ends_with("/index.html") { return "/${file[0u64..file.len() - 10u64]}" }
+    "/$file"
+}
+
+priv fn push_quoted(mut out: std.bytes.Bytes, item: str) {
+    if out.len() > 0u64 { out.push_byte(',') }
+    out.push_byte('"')
+    out.push_str(item)
+    out.push_byte('"')
+}

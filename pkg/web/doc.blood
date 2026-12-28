@@ -149,6 +149,8 @@ pub struct Document {
     pub islands: Vec<str>
     /// URL of `blood-dom.js`; injected ONLY when `tier` is `.Ops` or `.Wasm`.
     pub runtime_src: str
+    /// URL of the offline script. Empty (default) emits nothing; `web_build.Site` sets it when `offline_file` is set.
+    pub offline_src: str
     /// Include this page in `sitemap.xml` (set `false` for `404.html`).
     pub in_sitemap: bool
 }
@@ -169,6 +171,7 @@ pub fn Document.from_view<Msg>(move head: Head, v: View<Msg>) -> Document {
         has_holes: v.has_holes,
         islands: move islands,
         runtime_src: "/blood-dom.js",
+        offline_src: "",
         in_sitemap: true,
     }
 }
@@ -233,6 +236,11 @@ pub fn Document.render(d: Document) -> str {
         let swap_early = d.has_holes && d.head.strict_csp && d.head.module_scripts.is_empty()
         out.push_str(if swap_early { "<script type=\"module\" async src=\"" } else { "<script type=\"module\" src=\"" })
         push_escaped(mut out, d.runtime_src)
+        out.push_str("\"></script>\n")
+    }
+    if !d.offline_src.is_empty() {
+        out.push_str("<script defer src=\"")
+        push_escaped(mut out, d.offline_src)
         out.push_str("\"></script>\n")
     }
     out.push_str("</body>\n</html>\n")

@@ -5,7 +5,7 @@
 
 A web framework for [Blood](https://github.com/anomalyco/blood). Write pages and islands in one language; each page ships only the runtime it uses, from **0 B of JS and WASM** up to a full client-side app.
 
-- **No user-written JS or TS.** Apps are Blood only. The framework itself ships about 3,300 lines of dependency-free JS (six files in `js/`): a DOM patcher plus optional canvas, WebGL2, audio, and Worker adapters.
+- **No user-written JS or TS.** Apps are Blood only. The framework itself ships about 4,400 lines of dependency-free JS (seven files in `js/`): a DOM patcher plus optional canvas, WebGL2, audio, Worker, and offline scripts.
 - **Zero-import WASM.** Islands are freestanding `wasm32` with no host imports, no `wasm-bindgen`, and no Node, npm, or Vite in the build.
 - **Server HTML stays put.** Islands hydrate in place: the browser downloads the WASM, runs `init`, builds the view, and adopts the server's DOM nodes instead of recreating them.
 
@@ -22,6 +22,7 @@ A web framework for [Blood](https://github.com/anomalyco/blood). Write pages and
 | Lazy loading | `.Load`, `.Idle`, `.Visible`, `.Interact`, and `.Manual` (booted by another island) |
 | Messages between islands | `broadcast`, and `broadcast_sticky` for islands that load later |
 | Browser graphics and audio | Canvas 2D, WebGL2, Web Audio, and `AudioWorklet` command buffers |
+| Offline sites | `Site.offline_file`: stores the pages and assets of one build. Opt-in, off by default |
 | Edge handler | Cloudflare Worker adapter (`web.WorkerReq` / `WorkerAction`) |
 | Pure SPA | `bw_mount` with a keyed reconciler |
 
@@ -35,7 +36,7 @@ A web framework for [Blood](https://github.com/anomalyco/blood). Write pages and
 
 ## Measured sizes
 
-JS measured Dec 27, 2026:
+JS measured Dec 28, 2026:
 
 | File | Loaded when | Raw | Gzip (-9) | Brotli (-11) |
 | --- | --- | ---: | ---: | ---: |
@@ -44,6 +45,7 @@ JS measured Dec 27, 2026:
 | `blood-gpu.min.js` | WebGL2 | 8,831 B | 2,890 B | **2,589 B** |
 | `blood-audio.min.js` | Web Audio | 8,306 B | 3,210 B | **2,936 B** |
 | `blood-worklet.min.js` | `AudioWorklet` | 4,685 B | 1,492 B | **1,327 B** |
+| `blood-offline.min.js` | `Site.offline_file` is set | 1,045 B | 596 B | **488 B** |
 | `blood-worker.min.js` | Cloudflare Worker, never sent to browsers | 14,623 B | 5,287 B | **4,788 B** |
 
 WASM built with `blood 0.0.23` and `--opt z`, without `wasm-opt`:
@@ -73,7 +75,7 @@ About 25 KB of Brotli is the floor for any island: it includes the allocator, th
   - `safe.blood`, `route.blood` — `SafeHtml`, `SafeUrl`, URL and attribute checks, `Router`, forms, and `check_csrf`
   - `doc.blood`, `stream.blood`, `worker.blood` — documents and SEO, streaming and SSE helpers, Worker protocol
   - `canvas2d.blood`, `gpu.blood`, `audio.blood` — command buffers for the matching `js/` files
-- `pkg/web_build/` — static site builder, plus `rewrite_css_urls` for bundled stylesheets
+- `pkg/web_build/` — static site builder, plus `rewrite_css_urls` for bundled stylesheets and the offline inventory
 - `js/` — the runtime, its tests, and `serve.mjs` for local previews
 - `examples/`
   - `counter/`, `todo/` — small islands; `todo` runs one app as static HTML, a no-JS form post, Live SSE frames, and WASM

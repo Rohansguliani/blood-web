@@ -87,6 +87,9 @@ pub struct Site {
     pub base_path: str
     pub public_dir: str
     pub runtime_file: str
+    /// Set to `js/blood-offline.min.js` to let the site open without a connection. Empty (default) leaves it out.
+    /// Stores every page in the sitemap and every asset, but nothing from `public_dir`.
+    pub offline_file: str
     pub emit_sitemap: bool
     pub emit_robots: bool
     pub emit_cf_headers: bool
@@ -106,6 +109,7 @@ pub fn Site.new(out_dir: str) -> Site {
         base_path: "",
         public_dir: "",
         runtime_file: "js/blood-dom.min.js",
+        offline_file: "",
         emit_sitemap: true,
         emit_robots: true,
         emit_cf_headers: true,
@@ -269,18 +273,25 @@ pub fn Site.build(mut s: Site) -> BuildReport needs { std.sys.Fs } fails { std.s
     }
 
     // 4. Write pages (injecting hashed runtime URL only on Tier 1/2 pages).
+    let offline_bytes: u64 = 0u64
+    for i in 0..s.pages.len() {
+        if runtime_emitted { s.pages[i].doc.runtime_src = runtime_url.clone() }
+        if !s.offline_file.is_empty() { s.pages[i].doc.offline_src = s.url("/$OFFLINE_FILE") }
+    }
+    if !s.offline_file.is_empty() {
+        let script = offline_script(s, std.text.from_utf8_lossy(std.sys.Fs.read(s.offline_file)?))
+        offline_bytes = script.len()
+        write_file(std.path.join_in(flavor, out_dir, OFFLINE_FILE), script)?
+    }
     let reports: Vec<PageReport> = []
     for i in 0..s.pages.len() {
-        if runtime_emitted {
-            s.pages[i].doc.runtime_src = runtime_url.clone()
-        }
         let p = s.pages[i]
         let html = p.doc.render()
         let html_bytes = html.len()
         let dst = join_host_rel(flavor, out_dir, p.out_rel)
         ensure_parent(flavor, dst)?
         write_file(dst, html)?
-        let js_b = if p.doc.tier is .Static { 0u64 } else { runtime_bytes }
+        let js_b = offline_bytes + if p.doc.tier is .Static { 0u64 } else { runtime_bytes }
         reports.push(PageReport {
             route: p.route.clone(),
             out_rel: p.out_rel.clone(),

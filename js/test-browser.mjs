@@ -1,6 +1,6 @@
 // Real-browser tests for js/blood-dom.js: a Bun server plus headless Chrome over CDP, no npm packages.
 // Usage: bun js/test-browser.mjs   (CHROME_BIN overrides the Chrome path)
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,6 +100,10 @@ const RUNTIME = `<script type="module" src="/blood-dom.js"></script>`;
 const html = (body, headers = {}) => new Response(body, { headers: { "content-type": "text/html; charset=utf-8", ...headers } });
 const b64 = (f) => Buffer.from(f).toString("base64");
 const liveLog = [];
+// A site under /site/ as web_build lays it out with `offline_file`, on a server of its own that can really stop.
+const offline = { build: 1, broken: false, port: 0, server: null,
+  start() { this.server = Bun.serve({ hostname: "127.0.0.1", port: this.port, fetch: (req) => offlineSite(new URL(req.url).pathname) }); this.port = this.server.port; },
+  async stop() { await this.server?.stop(true); this.server = null; } };
 
 function streamed(chunks, headers) {
   const enc = new TextEncoder();
@@ -149,6 +153,18 @@ const routes = {
       { headers: { "content-type": "text/event-stream" }, status: last === "2" ? 204 : 200 });
   },
 };
+
+function offlineSite(path) {
+  const n = offline.build;
+  const files = {
+    "/site/": html(page(`<p id="v">build ${n}</p><script src="/site/assets/app.${n}.js"></script><script defer src="/site/blood-offline.js"></script>`)),
+    "/site/docs/": html(page("<p>docs</p>")),
+    [`/site/assets/app.${n}.js`]: new Response(`window.app = ${n};`, { headers: { "content-type": "text/javascript" } }),
+    "/site/blood-offline.js": new Response(`${readFileSync(join(here, "blood-offline.min.js"), "utf8")}\n__bw_offline({id:"${n}",pages:["/site/","/site/docs/"],assets:["/site/assets/app.${n}.js"${offline.broken ? ',"/site/assets/gone.js"' : ""}]});`,
+      { headers: { "content-type": "text/javascript" } }),
+  };
+  return files[path] || new Response("not found", { status: 404 });
+}
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -229,7 +245,8 @@ async function openPage(send, path) {
     throw new Error(`timed out waiting for ${what}`);
   };
   await until(`location.href !== "about:blank" && document.body !== null`, path);
-  return { run, evaluate, mouse, click, until, close: () => send("Target.closeTarget", { targetId }) };
+  const navigate = (url) => cdp("Page.navigate", { url });
+  return { run, navigate, evaluate, mouse, click, until, close: () => send("Target.closeTarget", { targetId }) };
 }
 
 function eq(got, want, what) {
@@ -354,6 +371,51 @@ const tests = [
     eq(await p.evaluate(`[document.querySelector("#a").checked, log.length]`), [false, 0], "default action held while booting");
     await p.until(`document.querySelector("[data-bw-hydrated]") !== null`, "hydration");
     eq(await p.evaluate(`log`), ["1:0,0", "0:1,0", "1:0,0"], "replay order");
+  }],
+
+  ["an offline site opens without a connection, updates in one piece and never sticks to an old page", "/blank", async (p) => {
+    offline.start();
+    const site = `http://127.0.0.1:${offline.port}/site/`;
+    await p.navigate(site);
+    await p.until(`document.querySelector("#v") !== null`, "site");
+    const go = async (path) => { await p.evaluate(`{ window.old = 1; location.href = "${path}"; }`).catch(() => {}); await p.until(`window.old === undefined && document.readyState === "complete"`, path); };
+    const seen = () => p.evaluate(`[document.querySelector("#v")?.textContent, window.app]`);
+    const caches = () => p.evaluate(`caches.keys().then((k) => k.map((n) => n.split(":").at(-1)).sort())`);
+    try {
+      await p.evaluate(`navigator.serviceWorker.ready.then(() => 0)`);
+      await p.until(`navigator.serviceWorker.controller !== null`, "control");
+      await offline.stop();
+      await go("/site/?from=mail");
+      eq(await seen(), ["build 1", 1], "offline");
+      await go("/site/docs");
+      eq(await p.evaluate(`document.body.textContent.trim()`), "docs", "page without its slash");
+      eq(await p.evaluate(`fetch("/site/other").then(() => "answered", () => "failed")`), "failed", "nothing else is answered");
+
+      // An update that can't be completed changes nothing offline, but online the new page shows at once.
+      Object.assign(offline, { build: 2, broken: true });
+      offline.start();
+      await go("/site/");
+      eq(await seen(), ["build 2", 2], "fresh online");
+      await p.evaluate(`navigator.serviceWorker.getRegistration().then((r) => r.update()).then(() => new Promise((r) => setTimeout(r, 300)), () => 0)`);
+      await offline.stop();
+      await go("/site/");
+      eq(await seen(), ["build 1", 1], "last complete build");
+
+      Object.assign(offline, { build: 3, broken: false });
+      offline.start();
+      await p.evaluate(`navigator.serviceWorker.getRegistration().then((r) => r.update()).then(() => 0)`);
+      await p.until(`navigator.serviceWorker.getRegistration().then((r) => r.waiting !== null)`, "waiting update");
+      await p.evaluate(`location.href = "about:blank"`).catch(() => {});
+      await sleep(300);
+      await p.navigate(site);
+      await p.until(`caches.keys().then((k) => k.length === 1)`, "old caches gone");
+      eq(await caches(), ["3"], "one build left");
+      await offline.stop();
+      await go("/site/");
+      eq(await seen(), ["build 3", 3], "new build offline");
+    } finally {
+      await offline.stop();
+    }
   }],
 
   ["islands added later boot, and removed ones stop their loops and free their handles", "/blank", async (p) => {
