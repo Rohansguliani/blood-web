@@ -295,6 +295,7 @@ priv fn render_nodes_idx(
                 let ahi = idx.attr_off[nu + 1u64].to_u64()
                 for ak in alo..ahi {
                     let a = attrs[idx.attrs[ak].to_u64()]
+                    if a.is_style { continue }
                     if a.is_bool {
                         if !a.is_prop || a.val == "1" {
                             out.push_byte(' ')
@@ -381,6 +382,7 @@ priv fn render_children_idx<Msg>(
                 let ahi = idx.attr_off[nu + 1u64].to_u64()
                 for ak in alo..ahi {
                     let a = v.attrs[idx.attrs[ak].to_u64()]
+                    if a.is_style { continue }
                     if a.is_bool {
                         if !a.is_prop || a.val == "1" {
                             out.push_byte(' ')

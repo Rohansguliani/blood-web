@@ -177,6 +177,8 @@ pub struct Attr {
     pub val: str
     pub is_bool: bool = false
     pub is_prop: bool = false
+    /// One CSS property. Set by itself, so a policy that refuses `style` attributes lets it through.
+    pub is_style: bool = false
 }
 
 pub struct Binding<Msg> {
@@ -441,6 +443,14 @@ pub fn View.attr<Msg>(mut v: View<Msg>, name: str, val: str) {
     v.attrs.push(Attr { node, name: name.clone(), val: val.clone() })
 }
 
+/// Sets one CSS property (e.g. `left`, or `--gap`) of the currently open element, through the DOM and never as a `style`
+/// attribute. On one element don't mix it with `style_attr`, or a shorthand such as `margin` with `margin-left`. Server-rendered HTML leaves it out.
+pub fn View.style<Msg>(mut v: View<Msg>, name: str, val: str) {
+    let node = v.current_parent()
+    if node == ROOT_ID || val.contains("url(") { return }
+    v.attrs.push(Attr { node, name: name.clone(), val: val.clone(), is_style: true })
+}
+
 /// Sets a boolean HTML attribute (e.g. `hidden`, `disabled`, `open`, `required`) when `on` is true.
 pub fn View.bool_attr<Msg>(mut v: View<Msg>, name: str, on: bool) {
     if !on { return }
@@ -543,6 +553,7 @@ pub fn View.scope<Msg, Child>(
             val: a.val.clone(),
             is_bool: a.is_bool,
             is_prop: a.is_prop,
+            is_style: a.is_style,
         })
     }
     v.next_id = base + sub.next_id

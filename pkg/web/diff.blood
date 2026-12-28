@@ -329,7 +329,9 @@ priv fn emit_create_node(n: Node, did: u32, mut ops: OpBuf) {
 }
 
 priv fn emit_attr(a: Attr, did: u32, mut ops: OpBuf) {
-    if a.is_prop {
+    if a.is_style {
+        ops.set_style(did, a.name, a.val)
+    } else if a.is_prop {
         if a.is_bool { ops.set_prop_bool(did, a.name, a.val == "1") }
         else { ops.set_prop_str(did, a.name, a.val) }
     } else if a.is_bool {
@@ -454,8 +456,10 @@ priv fn diff_node_attrs<Msg>(
     let phi = pidx.attr_off[pu + 1u64].to_u64()
     for k in plo..phi {
         let pa = prev.attrs[pidx.attrs[k].to_u64()]
-        if !diff_attr_exists(next, nidx, nid, pa.name, pa.is_prop) {
-            if pa.is_prop && pa.is_bool {
+        if !diff_attr_exists(next, nidx, nid, pa) {
+            if pa.is_style {
+                ops.remove_style(did, pa.name)
+            } else if pa.is_prop && pa.is_bool {
                 ops.set_prop_bool(did, pa.name, false)
             } else if !pa.is_prop {
                 ops.remove_attr(did, pa.name)
@@ -473,13 +477,13 @@ priv fn diff_node_attrs<Msg>(
     }
 }
 
-priv fn diff_attr_exists<Msg>(v: View<Msg>, idx: DiffIndex, nid: u32, name: str, is_prop: bool) -> bool {
+priv fn diff_attr_exists<Msg>(v: View<Msg>, idx: DiffIndex, nid: u32, want: Attr) -> bool {
     let nu = nid.to_u64()
     let lo = idx.attr_off[nu].to_u64()
     let hi = idx.attr_off[nu + 1u64].to_u64()
     for k in lo..hi {
         let a = v.attrs[idx.attrs[k].to_u64()]
-        if a.is_prop == is_prop && a.name == name { return true }
+        if a.is_prop == want.is_prop && a.is_style == want.is_style && a.name == want.name { return true }
     }
     false
 }
@@ -490,7 +494,7 @@ priv fn diff_attr_same<Msg>(v: View<Msg>, idx: DiffIndex, nid: u32, want: Attr) 
     let hi = idx.attr_off[nu + 1u64].to_u64()
     for k in lo..hi {
         let a = v.attrs[idx.attrs[k].to_u64()]
-        if a.is_prop == want.is_prop && a.is_bool == want.is_bool && a.name == want.name {
+        if a.is_prop == want.is_prop && a.is_style == want.is_style && a.is_bool == want.is_bool && a.name == want.name {
             return a.val == want.val
         }
     }

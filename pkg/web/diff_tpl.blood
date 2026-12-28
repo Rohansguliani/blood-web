@@ -136,7 +136,7 @@ priv fn tpl_scan_node<Msg>(
             h = tpl_fnv_u32(h, ac.to_u32())
             for k in alo..ahi {
                 let a = v.attrs[idx.attrs[k].to_u64()]
-                if a.is_prop { return false }
+                if a.is_prop || a.is_style { return false }
                 if a.name == "data-bw-hook" || a.name == "data-bw-island" { return false }
                 h = tpl_fnv_byte(h, if a.is_bool { 1u8 } else { 0u8 })
                 h = tpl_fnv_str(h, a.name)

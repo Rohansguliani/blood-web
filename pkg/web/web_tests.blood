@@ -656,3 +656,26 @@ test "cell_inline renders all states without setting has_holes or emitting data-
     assert !vf.has_holes
     assert vf.render_html(.Static) == "boom"
 }
+
+test "single styles are set, changed and removed by themselves, and never as an attribute" {
+    let rec = web.Reconciler.new<Msg>()
+    let ops = web.OpBuf.new()
+    let v0 = web.View.new<Msg>()
+    v0.el("div") { mut v => v.style("left", "1px"); v.style("top", "2px") }
+    rec.mount(move v0, mut ops)
+    assert ops.count_opcode(web.OP_SET_STYLE) == 2u32
+    assert ops.count_opcode(web.OP_SET_ATTR) == 0u32
+    // One changes, one stays.
+    ops.clear()
+    let v1 = web.View.new<Msg>()
+    v1.el("div") { mut v => v.style("left", "3px"); v.style("top", "2px") }
+    rec.update(move v1, mut ops)
+    assert ops.count == 1u32
+    assert ops.first_opcode() == web.OP_SET_STYLE
+    ops.clear()
+    let v2 = web.View.new<Msg>()
+    v2.el("div") { mut v => v.style("left", "3px") }
+    rec.update(move v2, mut ops)
+    assert ops.count == 1u32
+    assert ops.first_opcode() == web.OP_REMOVE_STYLE
+}
