@@ -372,6 +372,21 @@ const tests = [
     }, how);
     eq(r, { clicks: [7], label: "two", gone: true }, how);
   }]),
+  ["text that grows keeps the reader's selection", "/blank", async (p) => {
+    const r = await p.run(async ({ h, dom }) => {
+      const { EL, TEXT, SET_TEXT, APPEND, frame } = h;
+      const root = document.body.appendChild(h.div()), host = dom.createHost(root, () => {});
+      host.apply(frame([[EL, 1, "p"], [TEXT, 2, "Hello world"], [APPEND, 1, 2], [APPEND, 0, 1]]));
+      const text = root.querySelector("p").firstChild, seen = [];
+      getSelection().setBaseAndExtent(text, 0, text, 5);
+      for (const next of ["Hello world, and möre 👍", "Hello world, and möre 👍!", "Bye"]) {
+        host.apply(frame([[SET_TEXT, 2, next]]));
+        seen.push([String(getSelection()), root.textContent]);
+      }
+      return seen;
+    });
+    eq(r, [["Hello", "Hello world, and möre 👍"], ["Hello", "Hello world, and möre 👍!"], ["", "Bye"]], "selection");
+  }],
 
   ["islands added later boot, and removed ones stop their loops and free their handles", "/blank", async (p) => {
     const r = await p.run(async ({ h }) => {

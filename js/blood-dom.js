@@ -427,7 +427,10 @@ export function createHost(root, onEvent, doc = root.ownerDocument, onCmd, onNot
         }
         case 3: { // SET_TEXT
           const n = nodes.get(u()), text = str(u(), u());
-          if (n) n.textContent = text; break;
+          // Replacing the text drops a selection in it, so text that only grew, such as a streamed answer, is appended.
+          if (n?.appendData && text.startsWith(n.data)) n.appendData(text.slice(n.data.length));
+          else if (n) n.textContent = text;
+          break;
         }
         case 4: { // SET_ATTR
           const n = nodes.get(u()), k = str(u(), u()), v = str(u(), u());
