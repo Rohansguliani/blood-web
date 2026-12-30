@@ -595,4 +595,46 @@ import { emitTrace, isTracing, loadWasmInstance, mountIsland } from "./blood-cor
   }
 }
 
-console.log("ok: test-v4.mjs (7/7 groups passed)");
+// 8. blood-core: SET_TEXT appends when the text only grew, so a selection in it survives.
+{
+  const writes = [];
+  const text = {
+    nodeType: 3, data: "",
+    get nodeValue() { return this.data; },
+    set nodeValue(v) { this.data = v; writes.push(["replace", v]); },
+    appendData(v) { this.data += v; writes.push(["append", v]); },
+  };
+  const root = {
+    childNodes: [], appendChild(c) { this.childNodes.push(c); },
+    setAttribute() {}, removeAttribute() {}, addEventListener() {}, removeEventListener() {},
+  };
+  const patch = (body, s) => {
+    const sb = new TextEncoder().encode(s), out = new Uint8Array(24 + body.length + sb.length), dv = new DataView(out.buffer);
+    dv.setUint32(0, 0x504f5742, true);
+    dv.setUint16(4, 4, true);
+    dv.setUint16(6, 1, true);
+    dv.setUint32(12, body[0] === 2 ? 2 : 1, true);
+    dv.setUint32(16, body.length, true);
+    dv.setUint32(20, sb.length, true);
+    out.set(body, 24);
+    out.set(sb, 24 + body.length);
+    return out;
+  };
+  const origDoc = globalThis.document;
+  globalThis.document = { createTextNode: (s) => Object.assign(text, { data: s }) };
+  let next = patch([2, 1, 0, 0, 0, 0, 2, 4, 0, 0, 0, 0, 1, 0, 0, 0], "Hi");
+  const inst = mountIsland(root, { wasmBytes: 0, call: (op) => (op === 3 || op === 2 ? next : new Uint8Array(0)) }, 1, "t");
+  try {
+    for (const s of ["Hi möre 👍", "Hi möre 👍!", "Hi möre 👍!", "Bye"]) {
+      next = patch([7, 1, 0, 0, 0, 0, s.length], s);
+      inst.refreshLoads();
+      assert.equal(text.data, s);
+    }
+    assert.deepEqual(writes, [["append", " möre 👍"], ["append", "!"], ["replace", "Bye"]]);
+  } finally {
+    inst.unmount();
+    globalThis.document = origDoc;
+  }
+}
+
+console.log("ok: test-v4.mjs (8/8 groups passed)");

@@ -596,7 +596,10 @@ export function mountIsland(root, runtime, islandId, partName, propBytes = EMPTY
         }
         case 7: { // SET_TEXT
           const el = nodes[r.u32()], text = r.str();
-          if (el && el.nodeValue !== text) el.nodeValue = text;
+          if (!el || el.nodeValue === text) break;
+          // Replacing the text drops a selection in it, so text that only grew, such as a streamed answer, is appended.
+          if (el.appendData && text.startsWith(el.data)) el.appendData(text.slice(el.data.length));
+          else el.nodeValue = text;
           break;
         }
         case 8: { // SET_ATTR
