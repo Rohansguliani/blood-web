@@ -595,4 +595,95 @@ import { emitTrace, isTracing, loadWasmInstance, mountIsland } from "./blood-cor
   }
 }
 
-console.log("ok: test-v4.mjs (7/7 groups passed)");
+// 8. Input before an island has started: blood-boot records it and holds buttons, blood-core replays it in order.
+{
+  const saved = { document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch, MouseEvent: globalThis.MouseEvent, FormData: globalThis.FormData, error: console.error };
+  const mk = (tagName, over = {}) => ({
+    tagName, nodeType: 1, childNodes: [], parentNode: null, on: new Map(), fired: [], attrs: {},
+    getAttribute(k) { return this.attrs[k] ?? null; }, hasAttribute(k) { return k in this.attrs; },
+    setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; },
+    addEventListener(n, fn) { this.on.set(n, fn); }, removeEventListener(n, fn) { if (this.on.get(n) === fn) this.on.delete(n); },
+    appendChild(c) { c.parentNode = this; this.childNodes.push(c); },
+    dispatchEvent(e) { this.fired.push(e.type); }, requestSubmit() { this.fired.push("submit"); },
+    ...over,
+  });
+  globalThis.MouseEvent = class { constructor(type) { this.type = type; } };
+  globalThis.FormData = class { constructor(form) { this.form = form; } entries() { return this.form.fields(); } };
+  try {
+    // blood-core: 1: input (input id=12), 2: form (submit id=36, prevented). The app clears the text on submit.
+    const u32 = (v) => [v & 255, 0, 0, 0], u64 = (v) => [...u32(v), 0, 0, 0, 0];
+    const patch = (count, body, text) => {
+      const out = new Uint8Array(24 + body.length + text.length), dv = new DataView(out.buffer);
+      for (const [at, v] of [[0, 0x504f5742], [8, 1], [12, count], [16, body.length], [20, text.length]]) dv.setUint32(at, v, true);
+      dv.setUint16(4, 4, true);
+      dv.setUint16(6, 1, true);
+      out.set(body, 24);
+      out.set(new TextEncoder().encode(text), 24 + body.length);
+      return out;
+    };
+    const made = [];
+    globalThis.document = { createElement: (tag) => { const n = mk(tag.toUpperCase()); made.push(n); return n; } };
+    const mount = patch(6, [
+      1, ...u32(1), 0, 5, ...u64(0), 12, ...u32(1), 1, 0, 12, 0, ...u64(12), 4, ...u32(0), ...u32(1),
+      1, ...u32(2), 5, 4, ...u64(0), 12, ...u32(2), 1, 0, 36, 1, ...u64(36), 4, ...u32(0), ...u32(2),
+    ], "inputform");
+    const got = [];
+    const root = mk("DIV");
+    const inst = mountIsland(root, {
+      wasmBytes: 0,
+      call(op, _id, input) {
+        if (op === 3) return mount;
+        if (op !== 2) return new Uint8Array(0);
+        const n = input[14], body = new TextDecoder().decode(input.subarray(18, 18 + n));
+        if (input[5] === 36) { got.push(`submit:${body}`); return patch(1, [10, ...u32(1), 0, 5, 5, 0], "value"); }
+        const value = body.slice(4, 4 + input[18]);
+        got.push(`text:${value}`);
+        return patch(1, [10, ...u32(1), 0, 5, 5, value.length], `value${value}`);
+      },
+    }, 1, "t");
+    const [text, form] = made;
+    const writes = [];
+    let shown = "onetwo"; // what the page shows by now
+    Object.defineProperty(text, "value", { get: () => shown, set: (v) => { shown = v; writes.push(v); } });
+    Object.assign(text, { name: "text", form });
+    form.requestSubmit = () => root.on.get("submit")({ target: form, preventDefault() {} });
+    const sent = () => ({ type: "submit", target: form, form, waits: true, event: {}, fields: new URLSearchParams("text=one") });
+    inst.replay([{ type: "input", target: text, value: "one" }, sent(), sent(), { type: "input", target: text, value: "onetwo" }]);
+    assert.deepEqual(got, ["text:one", "submit:text=one", "submit:text=", "text:onetwo"]);
+    assert.deepEqual(writes, []); // nothing older was written over the text, so the cursor stays too
+    root.on.get("input")({ target: text });
+    assert.equal(got.at(-1), "text:onetwo");
+    inst.unmount();
+
+    // blood-boot: a button waits for the app, a tick doesn't. If the app can't start, the button acts natively.
+    const wasm = Uint8Array.from(atob("AGFzbQEAAAABFwNgAn9/AX9gAn9/AGAHf35/f39/fwF+AwQDAAECBQMBAAEHLwQGbWVtb3J5AgALYmxvb2RfYWxsb2MAAApibG9vZF9mcmVlAAEHYndfY2FsbAACCg8DBQBBgAgLAgALBABCAAs="), (c) => c.charCodeAt(0));
+    const island = (src) => {
+      const r = mk("DIV", { attrs: { "data-bw-island": "t", "data-bw-src": src } });
+      const child = (tag, native) => Object.assign(mk(tag), { closest: (q) => (q === "[data-bw-island]" ? r : q.startsWith("label") ? (native ? r : null) : null) });
+      return { r, button: child("BUTTON", false), tick: child("INPUT", true) };
+    };
+    const good = island("/good.wasm"), bad = island("/bad.wasm");
+    globalThis.window = {};
+    globalThis.document = { readyState: "complete", querySelectorAll: () => [good.r, bad.r] };
+    globalThis.fetch = async (url) => (url === "/good.wasm" ? { ok: true, arrayBuffer: async () => wasm.buffer } : { ok: false, status: 503 });
+    console.error = () => {};
+    await import("./blood-boot.js");
+    const held = [];
+    for (const { r, button, tick } of [good, bad]) {
+      for (const target of [button, tick]) {
+        let prevented = false;
+        r.on.get("click")({ type: "click", target, preventDefault() { prevented = true; }, stopPropagation() {} });
+        held.push(prevented);
+      }
+    }
+    assert.deepEqual(held, [true, false, true, false]);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual([good, bad].map(({ r, button, tick }) => [r.hasAttribute("data-bw-hydrated"), button.fired, tick.fired, r.on.size]),
+      [[true, ["click"], [], 0], [false, ["click"], [], 0]]);
+  } finally {
+    for (const k of ["document", "window", "fetch", "MouseEvent", "FormData"]) globalThis[k] = saved[k];
+    console.error = saved.error;
+  }
+}
+
+console.log("ok: test-v4.mjs (8/8 groups passed)");

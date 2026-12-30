@@ -66,6 +66,15 @@ export function hexToBytes(hex) {
   return out;
 }
 
+/** A form's text fields, urlencoded, as a submit sends them to the app. */
+export function formFields(form, submitter) {
+  const params = new URLSearchParams();
+  for (const [k, v] of new FormData(form, submitter || undefined).entries()) {
+    if (typeof v === "string") params.append(k, v);
+  }
+  return params;
+}
+
 class Writer {
   constructor(cap = 128) { this.buf = new Uint8Array(cap); this.dv = new DataView(this.buf.buffer); this.p = 0; }
   grow(n) {
@@ -211,6 +220,31 @@ export function createRuntime(ex, wasmBytes = 0) {
   return { ex, h, wasmBytes, call };
 }
 
+/** Repeats a held click or submit for real, so that its default action follows if nothing prevents it. */
+export function fireNative(r) {
+  if (r.type === "submit") r.target.requestSubmit(r.event.submitter);
+  else r.target.dispatchEvent(new MouseEvent("click", r.event));
+}
+
+// Controls that differ from the server's HTML without a recorded event: typed into before this script ran, or
+// restored by the browser.
+function changedControls(root, records) {
+  const known = new Set(records.filter((r) => !r.waits && r.type !== "click").map((r) => r.target));
+  const out = [];
+  for (const c of root.querySelectorAll?.("input,textarea,select") || []) {
+    if (known.has(c) || c.closest("[data-bw-island]") !== root) continue;
+    // A range or colour without a `value` starts at one of its own.
+    let changed = c.value !== c.defaultValue && (c.hasAttribute("value") || !/^(range|color)$/.test(c.type));
+    if (c.type === "checkbox" || c.type === "radio") changed = c.checked !== c.defaultChecked && (c.checked || c.type === "checkbox");
+    else if (c.options) {
+      const opts = [...c.options], marked = opts.some((o) => o.defaultSelected);
+      changed = marked ? opts.some((o) => o.selected !== o.defaultSelected) : c.selectedIndex > 0;
+    }
+    if (changed) out.push({ type: "input", target: c }, { type: "change", target: c });
+  }
+  return out;
+}
+
 export function mountIsland(root, runtime, islandId, partName, propBytes = EMPTY) {
   let rt = runtime;
   let gen = 1;
@@ -249,6 +283,8 @@ export function mountIsland(root, runtime, islandId, partName, propBytes = EMPTY
   let compAttached = false;
   let onCompStart = null;
   let onCompEnd = null;
+  let heldWrites = null; // Set of controls whose `value` waits while early events are replayed
+  let heldForm = null; // fields of the early submit being replayed
 
   function trackNode(h, node) {
     nodes[h] = node;
@@ -308,15 +344,10 @@ export function mountIsland(root, runtime, islandId, partName, propBytes = EMPTY
       // The edited control, which is not `el` when the handler sits on an ancestor.
       const t = e.target || el;
       const composing = !!(e.isComposing || t._bwComposing);
-      return new Writer(64).str(String(t.value ?? "")).u8(t.checked ? 1 : 0).u8(composing ? 1 : 0).done();
+      return new Writer(64).str(String(e.value ?? t.value ?? "")).u8((e.checked ?? t.checked) ? 1 : 0).u8(composing ? 1 : 0).done();
     }
     if (evCode === 36) {
-      const fd = new FormData(el, e.submitter || undefined);
-      const params = new URLSearchParams();
-      for (const [k, v] of fd.entries()) {
-        if (typeof v === "string") params.append(k, v);
-      }
-      return te.encode(params.toString());
+      return te.encode((heldForm || formFields(el, e.submitter)).toString());
     }
     return EMPTY;
   }
@@ -617,8 +648,10 @@ export function mountIsland(root, runtime, islandId, partName, propBytes = EMPTY
           let val = r.str();
           if (el && name === "value") {
             // Writing now would break the composition, but WASM won't resend it: hold it for `compositionend`.
-            el._bwHeld = el._bwComposing ? val : null;
-            if (el._bwComposing) break;
+            // During `replay` it would overwrite newer text, so it waits for the end of that.
+            const hold = el._bwComposing || heldWrites;
+            el._bwHeld = hold ? val : null;
+            if (hold) { heldWrites?.add(el); break; }
           }
           if (el && el[name] !== val) {
             // Detach V8 SlicedString so non-form JS properties do not pin the frame arena.
@@ -1025,6 +1058,35 @@ export function mountIsland(root, runtime, islandId, partName, propBytes = EMPTY
     if (patch.byteLength) applyPatch(patch, "refresh-all");
   }
 
+  // Hands the app what was done before it was there, in order. The page already shows what people typed and chose, but
+  // the app catches up one event at a time, so its writes to `value` wait until the end. Only real differences are
+  // written then, which leaves the text, the cursor and an open composition alone.
+  function replay(records) {
+    heldWrites = new Set();
+    try {
+      for (const r of [...changedControls(root, records), ...records]) {
+        if (!r.waits) {
+          const code = { click: 1, input: 12, change: 13 }[r.type];
+          if (attached.has(code)) bubble(code, r.type, r, r.target);
+          continue;
+        }
+        heldForm = r.fields;
+        // What the app has written since counts, such as a field it cleared after an earlier submit.
+        for (const el of heldWrites) if (heldForm && el.form === r.form && heldForm.has(el.name)) heldForm.set(el.name, el._bwHeld);
+        fireNative(r);
+        heldForm = null;
+      }
+    } finally {
+      for (const el of heldWrites) {
+        if (el._bwComposing) continue; // `compositionend` writes it
+        const held = el._bwHeld;
+        el._bwHeld = null;
+        if (el.value !== held) el.value = held;
+      }
+      heldWrites = heldForm = null;
+    }
+  }
+
   function unmount() {
     gen += 1;
     motionQ = [];
@@ -1039,5 +1101,5 @@ export function mountIsland(root, runtime, islandId, partName, propBytes = EMPTY
     root.removeAttribute("data-bw-hydrated");
   }
 
-  return { partName, root, swap, refreshLoads, unmount };
+  return { partName, root, swap, refreshLoads, unmount, replay };
 }
