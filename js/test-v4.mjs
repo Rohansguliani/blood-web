@@ -595,4 +595,53 @@ import { emitTrace, isTracing, loadWasmInstance, mountIsland } from "./blood-cor
   }
 }
 
-console.log("ok: test-v4.mjs (7/7 groups passed)");
+// 8. blood-boot: an island whose download failed starts on the next tap or when online, with the taps that waited.
+{
+  // memory, blood_alloc, blood_free and a bw_call that always answers 0.
+  const wasm = Uint8Array.from(atob("AGFzbQEAAAABFwNgAn9/AX9gAn9/AGAHf35/f39/fwF+AwQDAAECBQMBAAEHLwQGbWVtb3J5AgALYmxvb2RfYWxsb2MAAApibG9vZF9mcmVlAAEHYndfY2FsbAACCg8DBQBBgAgLAgALBABCAAs="), (c) => c.charCodeAt(0));
+  const saved = { document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch, MouseEvent: globalThis.MouseEvent, error: console.error };
+  const mk = (attrs) => {
+    const on = new Map(), seen = [];
+    return {
+      attrs, on, seen, childNodes: [],
+      getAttribute: (k) => attrs[k] ?? null, hasAttribute: (k) => k in attrs,
+      setAttribute(k, v) { attrs[k] = v; }, removeAttribute(k) { delete attrs[k]; },
+      addEventListener(n, fn) { on.set(n, fn); }, removeEventListener(n, fn) { if (on.get(n) === fn) on.delete(n); },
+      dispatchEvent(e) { seen.push(e.type); return true; },
+    };
+  };
+  const button = (type, form = null) => ({ type, form, clicks: 0, hasAttribute: () => false, closest() { return this; }, dispatchEvent() { this.clicks++; } });
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const a = mk({ "data-bw-island": "a", "data-bw-src": "/a.wasm" });
+  const b = mk({ "data-bw-island": "b", "data-bw-src": "/b.wasm" });
+  let online, up = false, fetches = 0, stopped = 0;
+  globalThis.window = { addEventListener(n, fn) { if (n === "online") online = fn; } };
+  globalThis.document = { readyState: "complete", querySelectorAll: () => [a, b] };
+  globalThis.MouseEvent = class { constructor(type) { this.type = type; } };
+  globalThis.fetch = async () => { fetches++; return up ? { ok: true, arrayBuffer: async () => wasm.buffer } : { ok: false, status: 503 }; };
+  console.error = () => {};
+  try {
+    await import("./blood-boot.js");
+    await tick();
+    assert.deepEqual([fetches, a.seen, b.seen], [2, ["bw-load-error"], ["bw-load-error"]]);
+    const plus = button("button"), go = button("submit", {});
+    const tap = (root, target) => root.on.get("click")({ target, stopPropagation() { stopped++; } });
+    tap(a, plus); // still down: tries, fails, keeps the tap
+    await tick();
+    assert.deepEqual([fetches, a.seen.length, plus.clicks, a.attrs["data-bw-hydrated"]], [3, 2, 0, undefined]);
+    up = true;
+    tap(a, plus);
+    tap(a, go); // a submit stays native and isn't repeated; the running download isn't started twice
+    await tick();
+    assert.deepEqual([fetches, plus.clicks, go.clicks, stopped, a.attrs["data-bw-hydrated"], a.on.has("click")], [4, 2, 0, 2, "1", false]);
+    assert.equal(b.attrs["data-bw-hydrated"], undefined);
+    online();
+    await tick();
+    assert.deepEqual([fetches, b.attrs["data-bw-hydrated"]], [5, "1"]);
+  } finally {
+    Object.assign(globalThis, { document: saved.document, window: saved.window, fetch: saved.fetch, MouseEvent: saved.MouseEvent });
+    console.error = saved.error;
+  }
+}
+
+console.log("ok: test-v4.mjs (8/8 groups passed)");

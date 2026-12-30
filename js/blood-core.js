@@ -30,13 +30,13 @@ let netModP = null;
 
 function loadMotionMod() {
   if (motionMod) return Promise.resolve(motionMod);
-  if (!motionModP) motionModP = import("./blood-motion.js").then((m) => (motionMod = m));
+  if (!motionModP) motionModP = import("./blood-motion.js").then((m) => (motionMod = m), (err) => { motionModP = null; throw err; });
   return motionModP;
 }
 
 function loadNetMod() {
   if (netMod) return Promise.resolve(netMod);
-  if (!netModP) netModP = import("./blood-net.js").then((m) => (netMod = m));
+  if (!netModP) netModP = import("./blood-net.js").then((m) => (netMod = m), (err) => { netModP = null; throw err; });
   return netModP;
 }
 
