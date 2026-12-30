@@ -595,4 +595,72 @@ import { emitTrace, isTracing, loadWasmInstance, mountIsland } from "./blood-cor
   }
 }
 
-console.log("ok: test-v4.mjs (7/7 groups passed)");
+// 8. blood-core: dropping a nested `web.slots` island keeps the enclosing island's nodes with the same handles.
+{
+  const node = (over = {}) => ({
+    nodeType: 1, tagName: "DIV", childNodes: [], parentNode: null, listeners: new Map(),
+    get firstChild() { return this.childNodes[0] || null; },
+    get nextSibling() { const k = this.parentNode?.childNodes; return k?.[k.indexOf(this) + 1] || null; },
+    appendChild(c) { c.parentNode = this; this.childNodes.push(c); return c; },
+    removeChild(c) { this.childNodes.splice(this.childNodes.indexOf(c), 1); c.parentNode = null; },
+    set textContent(_v) { this.childNodes = []; },
+    setAttribute() {}, removeAttribute() {}, removeEventListener() {},
+    addEventListener(n, fn) { this.listeners.set(n, fn); },
+    ...over,
+  });
+  const u32 = (v) => [v & 255, (v >> 8) & 255, 0, 0];
+  const u64 = (v) => [...u32(v), 0, 0, 0, 0];
+  const patch = (count, body, text = "") => {
+    const out = new Uint8Array(24 + body.length + text.length), dv = new DataView(out.buffer);
+    dv.setUint32(0, 0x504f5742, true);
+    dv.setUint16(4, 4, true);
+    dv.setUint16(6, 1, true);
+    dv.setUint32(8, 1, true);
+    dv.setUint32(12, count, true);
+    dv.setUint32(16, body.length, true);
+    dv.setUint32(20, text.length, true);
+    out.set(body, 24);
+    out.set(new TextEncoder().encode(text), 24 + body.length);
+    return out;
+  };
+  const origDoc = globalThis.document;
+  globalThis.document = { createElement: () => node(), createTextNode: (s) => node({ nodeType: 3, nodeValue: s }) };
+  try {
+    // OP_REMOVE of the box itself, then OP_CLEAR_CHILDREN of its parent.
+    for (const drop of [[6, ...u32(4)], [32, ...u32(3)]]) {
+      const clicks = [];
+      let reply = new Uint8Array(0);
+      // 1: button (click id=7) with text 2; 3: div > 4: div, which the nested island mounts into.
+      const mount = patch(9, [
+        1, ...u32(1), 0, 3, ...u64(0), 2, ...u32(2), 0, 3, 4, ...u32(1), ...u32(2),
+        12, ...u32(1), 1, 0, 1, 0, ...u64(7), 4, ...u32(0), ...u32(1),
+        1, ...u32(3), 0, 3, ...u64(0), 1, ...u32(4), 0, 3, ...u64(0), 4, ...u32(3), ...u32(4), 4, ...u32(0), ...u32(3),
+      ], "one");
+      const root = node();
+      const outer = mountIsland(root, {
+        wasmBytes: 0,
+        call(op, _id, input) {
+          if (op === 3) return mount;
+          if (op !== 2) return new Uint8Array(0);
+          clicks.push(input[6]);
+          const r = reply;
+          reply = new Uint8Array(0);
+          return r;
+        },
+      }, 1, "outer");
+      const [button, box] = root.childNodes;
+      // The nested island: a `web.slots` leaf at handles 1..5, as `OP_SPAWN_SLOTS` leaves it.
+      box.childNodes[0].appendChild(node({ __bh: 1, __bspan: 4 }));
+      reply = patch(2, [...drop, 7, ...u32(2), 0, 3], "two");
+      root.listeners.get("click")({ target: button });
+      root.listeners.get("click")({ target: button });
+      assert.deepEqual(clicks, [7, 7]);
+      assert.equal(button.childNodes[0].nodeValue, "two");
+      outer.unmount();
+    }
+  } finally {
+    globalThis.document = origDoc;
+  }
+}
+
+console.log("ok: test-v4.mjs (8/8 groups passed)");

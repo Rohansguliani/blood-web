@@ -267,7 +267,8 @@ export function mountIsland(root, runtime, islandId, partName, propBytes = EMPTY
     const span = el.__bspan;
     if (span !== undefined) {
       const b = el.__bh;
-      if (b !== undefined) {
+      // Handles repeat in a nested island: only clear a span that is this island's own.
+      if (b !== undefined && nodes[b] === el) {
         const end = b + span;
         for (let i = b; i <= end; i++) nodes[i] = undefined;
         el.__bh = undefined;
