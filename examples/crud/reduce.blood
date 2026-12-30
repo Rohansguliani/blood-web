@@ -185,7 +185,11 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                 s.notice = "Tasks are still loading. Try again in a moment."
                 return
             }
-            let .Some(id) = create_item(mut s, form) else { return }
+            let .Some(id) = create_item(mut s, form) else {
+                let bad = if s.errors.title.is_empty() { "priority" } else { "title" }
+                c.focus(c.child_id(route_path(s.route)).child("create").child(bad))
+                return
+            }
             s.draft = Draft.blank()
             if s.route == Route.New {
                 let next = visit(mut s, .Detail(id))

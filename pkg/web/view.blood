@@ -153,9 +153,9 @@ pub fn View.aria<M>(mut v: View<M>, a: Aria) {
         .Busy(b) => v.core.set_attr("aria-busy", if b { "true" } else { "false" }),
         .Invalid(b) => v.core.set_attr("aria-invalid", if b { "true" } else { "false" }),
         .Current(s) => v.core.set_attr("aria-current", s),
-        .Controls(id) => v.core.set_attr("aria-controls", "bw-${id.raw()}"),
-        .LabelledBy(id) => v.core.set_attr("aria-labelledby", "bw-${id.raw()}"),
-        .DescribedBy(id) => v.core.set_attr("aria-describedby", "bw-${id.raw()}"),
+        .Controls(id) => v.core.set_attr("aria-controls", id.dom_id()),
+        .LabelledBy(id) => v.core.set_attr("aria-labelledby", id.dom_id()),
+        .DescribedBy(id) => v.core.set_attr("aria-describedby", id.dom_id()),
         .Live(u) => v.core.set_attr("aria-live", if u is .Assertive { "assertive" } else { "polite" }),
         .Other(k, val) => v.core.set_attr("aria-${k}", val),
     }
@@ -221,9 +221,11 @@ pub fn View.field<M>(
         v.core.set_attr_known("name", name)
         if !o.placeholder.is_empty() { v.core.set_attr("placeholder", o.placeholder.to_owned()) }
         if !o.autocomplete.is_empty() { v.core.set_attr("autocomplete", o.autocomplete.to_owned()) }
+        if !o.inputmode.is_empty() { v.core.set_attr("inputmode", o.inputmode.to_owned()) }
         if o.required { v.core.set_attr_known("required", "") }
         if o.readonly { v.core.set_attr_known("readonly", "") }
         if !o.error.is_empty() { v.core.set_attr_known("aria-invalid", "true") }
+        if !o.hint.is_none() { v.core.set_attr_known("aria-describedby", o.hint.dom_id()) }
         v.core.set_str_prop("value", value)
     }
     if v.core.register_handler(EV_INPUT, 0u8) {

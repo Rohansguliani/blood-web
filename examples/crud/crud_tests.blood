@@ -181,6 +181,20 @@ test "create form reports errors, keeps input, and opens the new task" {
     assert c.host.len() == 1u64 && c.host[0u64].url == "/items/4"
 }
 
+test "a refused task ties each error to its field and focuses the first bad one" {
+    let s = State.open("path=/new&seed=3&user=dax")
+    let form = web.Id.root().child(route_path(.New)).child("create")
+    let title_error = form.child("title-error").dom_id()
+    let c = send(mut s, .Create(web.Form.from_urlencoded("title=+&priority=9")))
+    let page = html(s)
+    assert page.contains("aria-invalid=\"true\" aria-describedby=\"${title_error}\"")
+    assert page.contains("<p id=\"${title_error}\" class=\"error\" role=\"alert\">Enter a title.</p>")
+    assert page.contains("inputmode=\"numeric\"")
+    assert c.host.len() == 1u64 && c.host[0u64].id == form.child("title").raw()
+    let c2 = send(mut s, .Create(web.Form.from_urlencoded("title=Fine&priority=9")))
+    assert c2.host[0u64].id == form.child("priority").raw()
+}
+
 test "rejected keystrokes keep the old value and record field errors" {
     let s = State.open("path=/new&seed=1&user=dax")
     let longest = repeat_x(TITLE_MAX)

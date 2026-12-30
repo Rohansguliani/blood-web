@@ -23,6 +23,10 @@ pub fn Id.from_bits(bits: u64) -> Id { Id { bits } }
 pub fn Id.raw(id: Id) -> u64 { id.bits }
 pub fn Id.is_none(id: Id) -> bool { id.bits == 0u64 }
 
+/// The HTML `id` that `Aria.DescribedBy`, `Aria.LabelledBy`, `Aria.Controls` and `FieldOptions.hint` point to.
+/// Give it to the element itself: `v.p(id: hint.dom_id()) { ... }`.
+pub fn Id.dom_id(id: Id) -> str { "bw-${id.raw()}" }
+
 pub fn Id.child(parent: Id, key: str) -> Id {
     let h = wire_hash(wire_mix(parent.bits, 0x2fu64), key)
     Id { bits: if h == 0u64 { 1u64 } else { h } }
@@ -110,6 +114,7 @@ pub struct FieldOptions {
     pub autocomplete: view str = ""
     pub inputmode: view str = ""
     pub error: view str = ""
+    /// The element that explains the field, such as its error line (`aria-describedby`). It needs `Id.dom_id`.
     pub hint: Id = Id.none()
     pub required: bool = false
     pub disabled: bool = false

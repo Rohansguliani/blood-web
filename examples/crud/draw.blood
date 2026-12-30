@@ -38,6 +38,14 @@ priv fn draw_error(problem: str, mut v: web.View<Msg>) {
     }
 }
 
+/// The error line of one field, which names it as its `hint`.
+priv fn draw_field_error(id: web.Id, problem: str, mut v: web.View<Msg>) {
+    let dom_id = id.dom_id()
+    v.p(id: dom_id, class: "error", role: "alert") { v =>
+        v.text(problem)
+    }
+}
+
 priv fn draw_header(s: State, mut v: web.View<Msg>) {
     v.header { v =>
         draw_link(.List, "Tasks", mut v)
@@ -127,23 +135,27 @@ priv fn draw_login(s: State, mut v: web.View<Msg>) {
 priv fn draw_form(s: State, mut v: web.View<Msg>) {
     v.form("create", "/items", { move f => .Create(move f) }) { v =>
         v.class("create")
+        let title_hint = v.child_id("title-error")
+        let priority_hint = v.child_id("priority-error")
         v.label { v =>
             v.text("Title")
             v.field("title", "Title", s.draft.title,
                 name: "title",
                 error: s.errors.title,
+                hint: title_hint,
             ) { move val => .DraftTitle(move val) }
         }
-        draw_error(s.errors.title, mut v)
+        draw_field_error(title_hint, s.errors.title, mut v)
         v.label { v =>
             v.text("Priority (1 to 5)")
             v.field("priority", "Priority (1 to 5)", s.draft.priority,
                 name: "priority",
                 inputmode: "numeric",
                 error: s.errors.priority,
+                hint: priority_hint,
             ) { move val => .DraftPriority(move val) }
         }
-        draw_error(s.errors.priority, mut v)
+        draw_field_error(priority_hint, s.errors.priority, mut v)
         v.submit("Create task")
     }
 }
